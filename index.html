@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Schnittzeit · Timecode-Rechner</title>
+<style>
+:root{color-scheme:dark;--base:#171918;--sheet:#222623;--ink:#f3f1e7;--dim:#b5bcaf;--lime:#d8f592;--line:#494e45}
+*{box-sizing:border-box}body{margin:0;background:var(--base);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+main{width:min(720px,100%);margin:auto;padding:clamp(22px,6vw,52px)}header{border-top:4px solid var(--lime);padding:16px 0 18px}
+.kicker{margin:0;color:var(--lime);font:700 .77rem ui-monospace,monospace;text-transform:uppercase;letter-spacing:.14em}
+h1{font-size:clamp(2.9rem,11vw,5.25rem);line-height:1;margin:.22em 0;letter-spacing:-.07em}
+p{margin:.5em 0;color:var(--dim)}form{background:var(--sheet);border:1px solid var(--line);border-radius:14px;padding:clamp(16px,4vw,25px)}
+label,.label{display:block;font-size:.83rem;color:var(--dim);font-weight:600}select,input{font:inherit;color:var(--ink);background:var(--base);border:1px solid var(--line);border-radius:6px;padding:.65rem .7rem;width:100%;margin-top:5px}
+input.tc{font:1.02rem ui-monospace,monospace;letter-spacing:.06em}input[type=checkbox]{width:auto;margin:0;accent-color:var(--lime)}
+:focus-visible{outline:2px solid var(--lime);outline-offset:3px}input[aria-invalid=true]{border-color:#ff9e93}
+.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:14px 0}
+.inline{display:flex;align-items:center;gap:8px}button{font:600 .94rem system-ui;cursor:pointer;background:var(--lime);color:#18210e;border:0;border-radius:6px;padding:.7rem 1rem;margin-top:12px}button.secondary{color:var(--ink);background:transparent;border:1px solid var(--line)}
+.out{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}output{color:var(--lime);font:700 clamp(1.7rem,8vw,3rem) ui-monospace,monospace;display:block;overflow-wrap:anywhere}
+.msg{color:#ffb8ad;min-height:1.45em;margin:.4rem 0 0}.meta{color:var(--dim);font-size:.92em}footer{color:var(--dim);font-size:.8rem;margin-top:14px}
+@media(max-width:410px){.row{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<header><p class="kicker">Schnittwerkzeug Nº 01</p><h1>Schnittzeit</h1><p>Zwei Timecodes rein. Eine Dauer raus.</p></header>
+<form id="tool" novalidate>
+<label>Bildrate <select id="fps"><option value="23.976">23,976 fps · NDF</option><option value="24">24 fps</option><option value="25" selected>25 fps</option><option value="30">30 fps</option><option value="50">50 fps</option><option value="60">60 fps</option></select></label>
+<div class="row"><label for="tcin">IN <input class="tc" id="tcin" value="10:00:00:00" maxlength="11" spellcheck="false" autocapitalize="off" autocomplete="off"></label>
+<label for="tcout">OUT <input class="tc" id="tcout" value="10:00:01:05" maxlength="11" spellcheck="false" autocapitalize="off" autocomplete="off"></label></div>
+<label class="inline"><input id="inclusive" type="checkbox"> OUT-Frame mitzählen</label>
+<button type="submit">Berechnen</button>
+<p class="msg" id="error" role="status"></p>
+<div class="out" aria-live="polite"><span class="label">Dauer</span><output id="result">00:00:01:05</output><div class="meta" id="frames">30 Frames · 1,200 s</div></div>
+<button class="secondary" id="copy" type="button">Timecode kopieren</button>
+<p class="meta" id="copy-status" role="status"></p>
+</form>
+<footer>Offline, ohne Upload. 23,976 nutzt 24er-Timecode ohne Drop-Frame. Kein 24-Stunden-Überlauf.</footer>
+<noscript><p>Für die Berechnung muss JavaScript aktiviert sein.</p></noscript>
+</main>
+<script id="core">
+function rate(fps) {
+  const values = { '23.976': [24, 24000 / 1001], '24': [24, 24], '25': [25, 25], '30': [30, 30], '50': [50, 50], '60': [60, 60] };
+  if (!Object.hasOwn(values, fps)) throw new Error('Unbekannte Bildrate.');
+  const [nominal, actual] = values[fps]; return { nominal, actual };
+}
+function tcToFrames(tc, fps) {
+  const { nominal } = rate(fps);
+  const match = /^(\d{2}):([0-5]\d):([0-5]\d):(\d{2})$/.exec(tc.trim());
+  if (!match) throw new Error('Timecode im Format HH:MM:SS:FF eingeben.');
+  const [h, m, s, f] = match.slice(1).map(Number);
+  if (f >= nominal) throw new Error('Die Framezahl muss kleiner als ' + nominal + ' sein.');
+  return ((h * 60 + m) * 60 + s) * nominal + f;
+}
+function framesToTc(n, fps) {
+  const { nominal } = rate(fps);
+  if (!Number.isSafeInteger(n) || n < 0) throw new Error('Ungültige Framezahl.');
+  return [Math.floor(n / (3600 * nominal)), Math.floor(n / (60 * nominal)) % 60, Math.floor(n / nominal) % 60, n % nominal].map(x => String(x).padStart(2, '0')).join(':');
+}
+function duration(start, end, fps, inclusive) {
+  const frames = end - start + (inclusive ? 1 : 0);
+  if (end < start) throw new Error('OUT liegt vor IN.');
+  return { frames, timecode: framesToTc(frames, fps), seconds: frames / rate(fps).actual };
+}
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const start = $('tcin'), end = $('tcout'), fps = $('fps'), inclusive = $('inclusive');
+function render() {
+  $('error').textContent = ''; $('copy-status').textContent = '';
+  for (const field of [start, end]) field.removeAttribute('aria-invalid');
+  try {
+    let a, b;
+    try { a = tcToFrames(start.value, fps.value); } catch (e) { start.setAttribute('aria-invalid', 'true'); throw new Error('IN: ' + e.message); }
+    try { b = tcToFrames(end.value, fps.value); } catch (e) { end.setAttribute('aria-invalid', 'true'); throw new Error('OUT: ' + e.message); }
+    const d = duration(a, b, fps.value, inclusive.checked);
+    $('result').textContent = d.timecode;
+    $('frames').textContent = new Intl.NumberFormat('de-DE').format(d.frames) + ' ' + (d.frames === 1 ? 'Frame' : 'Frames') + ' · ' + new Intl.NumberFormat('de-DE', {minimumFractionDigits:3, maximumFractionDigits:3}).format(d.seconds) + ' s';
+    $('copy').disabled = false;
+  } catch (e) {
+    $('error').textContent = e.message; $('result').textContent = '—'; $('frames').textContent = ''; $('copy').disabled = true;
+  }
+}
+$('tool').addEventListener('submit', e => { e.preventDefault(); render(); });
+fps.addEventListener('change', render); inclusive.addEventListener('change', render);
+for (const field of [start, end]) field.addEventListener('input', () => {
+  $('copy-status').textContent = ''; $('copy').disabled = true; $('result').textContent = '—'; $('frames').textContent = ''; $('error').textContent = ''; field.removeAttribute('aria-invalid');
+});
+$('copy').addEventListener('click', async () => {
+  const value = $('result').textContent;
+  try { await navigator.clipboard.writeText(value); $('copy-status').textContent = 'Kopiert.'; }
+  catch {
+    const selection = window.getSelection(), range = document.createRange();
+    range.selectNodeContents($('result')); selection.removeAllRanges(); selection.addRange(range);
+    $('copy-status').textContent = 'Timecode markiert. Du kannst ihn jetzt kopieren.';
+  }
+});
+render();
+</script></body></html>
